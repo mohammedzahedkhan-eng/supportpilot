@@ -11,3 +11,9 @@ wheels/
 
 # Client data: never commit it
 data/
+
+# Secrets: API keys live here, never in Git
+.env
+
+# macOS folder settings
+.DS_Store

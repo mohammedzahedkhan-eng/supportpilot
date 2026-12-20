@@ -27,12 +27,18 @@ import os
 import httpx
 import pandas as pd
 import streamlit as st
+from dotenv import load_dotenv
 
 # Where the API lives. os.environ.get reads an environment variable and
 # falls back to the default. On your laptop the default is right; in the
 # cloud (Step 12) we'll set API_URL to the API's public address instead,
 # without touching the code.
 API_URL = os.environ.get("API_URL", "http://127.0.0.1:8000")
+
+# The API needs a key (Step 10). load_dotenv() reads it from the .env file,
+# the same file the API reads, so both sides agree on the key.
+load_dotenv()
+API_KEY = os.environ.get("SUPPORTPILOT_API_KEY", "")
 
 
 # ---------------------------------------------------------------------------
@@ -45,7 +51,9 @@ API_URL = os.environ.get("API_URL", "http://127.0.0.1:8000")
 @st.cache_data(ttl=60)
 def get(path: str):
     # httpx sends the HTTP request, just like your browser did on /docs.
-    response = httpx.get(f"{API_URL}{path}", timeout=10)
+    # The key travels in the X-API-Key header, never in the URL: URLs end
+    # up in browser history and server logs.
+    response = httpx.get(f"{API_URL}{path}", headers={"X-API-Key": API_KEY}, timeout=10)
     # raise_for_status() turns an error reply (like 404 or 500) into a
     # Python exception, so we never silently show wrong data.
     response.raise_for_status()
@@ -62,6 +70,11 @@ st.title("SupportPilot: Brew & Bean support")
 # If the API isn't running, show a friendly message instead of a crash.
 try:
     summary = get("/summary")
+except httpx.HTTPStatusError as error:
+    # The API answered, but said no: usually a missing or wrong key.
+    st.error(f"The API refused the request ({error.response.status_code}): "
+             f"{error.response.json().get('detail')} Check SUPPORTPILOT_API_KEY in .env.")
+    st.stop()
 except httpx.HTTPError:
     st.error(f"Can't reach the API at {API_URL}. Start it first with:  "
              "uv run fastapi dev src/supportpilot/api.py")
