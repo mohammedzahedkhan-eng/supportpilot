@@ -62,3 +62,4 @@ health issues (e.g. allergic reactions), or customers threatening to cancel.
 
 - [ ] Legal sign-off on sending (anonymized) ticket text to an AI provider
 - [ ] Can we get a real sample CSV export?
+- [ ] Which AI provider is acceptable to legal, and does it keep or train on our data?

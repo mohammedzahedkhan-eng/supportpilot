@@ -7,7 +7,9 @@ authors = [
     { name = "Zahed" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pandas>=3.1.2",
+]
 
 [project.scripts]
 supportpilot = "supportpilot:main"
@@ -15,3 +17,8 @@ supportpilot = "supportpilot:main"
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "faker>=40.83.0",
+]
