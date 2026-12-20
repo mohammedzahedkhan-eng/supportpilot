@@ -1,0 +1,22 @@
+# .dockerignore: files that are NEVER copied into the Docker image.
+# Like .gitignore, but for Docker. It keeps the image small and secrets out.
+
+# Secrets: passed in at start-up instead (env_file in compose.yaml)
+.env
+
+# Local data: the image builds its own demo database
+data/
+
+# Your Mac's virtual environment (the image makes its own, for Linux)
+.venv/
+
+# Not needed to run the app
+.git/
+tests/
+docs/
+.agents/
+.claude/
+__pycache__/
+*.py[oc]
+.pytest_cache/
+.DS_Store

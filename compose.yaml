@@ -1,0 +1,44 @@
+# compose.yaml: run SupportPilot's two containers together with ONE command.
+#
+#   docker compose up --build     build the image (if needed) and start both
+#   docker compose down           stop and remove both containers
+#
+# Docker Compose reads this file, starts each "service" (container), and
+# connects them on a private network where each one can reach the other by
+# its service name: the dashboard finds the API at http://api:8000.
+
+services:
+  api:
+    build: .                  # build the image from the Dockerfile in this folder
+    # Secrets are passed in when the container STARTS, from your .env file.
+    # They are never copied into the image (see .dockerignore), so the image
+    # is safe to share or upload.
+    env_file: .env
+    ports:
+      - "8000:8000"           # "your Mac's port : the container's port"
+    # Docker checks the health endpoint ("/") every 10 seconds. The slim
+    # image has no curl, so we use a Python one-liner to make the request.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  dashboard:
+    build: .                  # same image (Docker reuses the cached build)...
+    command:                  # ...but a different start command
+      - streamlit
+      - run
+      - src/supportpilot/dashboard.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true          # don't try to open a browser or ask for an email
+      - --browser.gatherUsageStats=false
+    env_file: .env            # the dashboard needs the same API key
+    environment:
+      API_URL: http://api:8000          # "api" = the service name above
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy      # wait until the API passes its health check
