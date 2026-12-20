@@ -58,10 +58,11 @@ USER appuser
 # 8. Document the ports the app listens on (8000 = API, 8501 = dashboard).
 EXPOSE 8000 8501
 
-# 9. The default command when a container starts: the API.
-#    `fastapi run` is production mode (no auto-reload, unlike `fastapi dev`).
-#    --host 0.0.0.0 means "accept connections from outside the container";
-#    the default, 127.0.0.1, would only accept them from inside it.
-#    The dashboard uses the same image with a different command
-#    (see compose.yaml).
-CMD ["fastapi", "run", "src/supportpilot/api.py", "--host", "0.0.0.0", "--port", "8000"]
+# 9. The default command when a container starts: the API, via
+#    scripts/start_api.sh. It runs `fastapi run` (production mode: no
+#    auto-reload, unlike `fastapi dev`) on --host 0.0.0.0, meaning "accept
+#    connections from outside the container" (127.0.0.1 would only accept
+#    them from inside it), on the port the cloud platform asks for ($PORT).
+#    The dashboard uses the same image with scripts/start_dashboard.sh
+#    (see compose.yaml and render.yaml).
+CMD ["./scripts/start_api.sh"]

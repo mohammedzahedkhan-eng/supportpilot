@@ -26,14 +26,7 @@ services:
 
   dashboard:
     build: .                  # same image (Docker reuses the cached build)...
-    command:                  # ...but a different start command
-      - streamlit
-      - run
-      - src/supportpilot/dashboard.py
-      - --server.address=0.0.0.0
-      - --server.port=8501
-      - --server.headless=true          # don't try to open a browser or ask for an email
-      - --browser.gatherUsageStats=false
+    command: ./scripts/start_dashboard.sh   # ...but a different start command
     env_file: .env            # the dashboard needs the same API key
     environment:
       API_URL: http://api:8000          # "api" = the service name above

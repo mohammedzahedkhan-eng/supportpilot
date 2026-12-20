@@ -1,0 +1,40 @@
+# render.yaml: a Render "Blueprint". Infrastructure as code.
+#
+# Instead of clicking through settings by hand, we describe both services in
+# this file. Render reads it from GitHub and creates everything to match.
+# It's repeatable, reviewable in Git, and anyone can recreate the setup.
+#
+# Free plan facts (from Render's docs):
+#   - A free web service sleeps after 15 minutes with no visitors; the next
+#     visit wakes it up, which takes about a minute.
+#   - Free services can't receive traffic over Render's private network, so
+#     the dashboard calls the API through its public https address.
+#   - The filesystem is temporary, which is fine: our demo database is
+#     rebuilt inside the image on every deploy.
+
+services:
+  # 1. The API (Step 8), built from our Dockerfile.
+  - type: web
+    name: supportpilot-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /            # Render waits for "/" to answer before switching traffic
+    envVars:
+      - key: SUPPORTPILOT_API_KEY
+        generateValue: true       # Render creates a long random key; nobody has to type or paste it
+
+  # 2. The dashboard (Step 9): the same image, started with a different command.
+  - type: web
+    name: supportpilot-dashboard
+    runtime: docker
+    plan: free
+    dockerCommand: ./scripts/start_dashboard.sh
+    healthCheckPath: /_stcore/health   # Streamlit's built-in health endpoint
+    envVars:
+      - key: SUPPORTPILOT_API_KEY
+        fromService:              # copy the API's generated key, so both sides match
+          name: supportpilot-api
+          type: web
+          envVarKey: SUPPORTPILOT_API_KEY
+      - key: API_URL
+        sync: false               # Render asks you for this value when you create the Blueprint
