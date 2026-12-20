@@ -6,19 +6,27 @@ For each ticket that has no labels yet, we:
   3. Get back structured, validated labels
   4. Save them in the tickets table
 
+Two engines:
+  --engine rules   free keyword rules (see rules.py), the default
+  --engine claude  Claude AI: understands meaning, costs a little per ticket
+
 Run it with:  uv run python -m supportpilot.classify --limit 20
+         or:  uv run python -m supportpilot.classify --engine claude --limit 20
 """
 
 import argparse
 import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
 
 import anthropic
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from supportpilot.db import connect, create_schema
+# The answer's shape (category, sentiment, urgency, reason) lives in
+# labels.py, so the AI engine and the free rule engine share it.
+from supportpilot.labels import TicketLabels
+from supportpilot.rules import label_with_rules
 
 MODEL = "claude-opus-5-5"
 
@@ -28,30 +36,10 @@ PRICE_PER_MILLION_INPUT = 4.00
 PRICE_PER_MILLION_OUTPUT = 20.00
 
 # ---------------------------------------------------------------------------
-# 1. The shape of the answer we want back.
-#
-# Pydantic describes data as a Python class. The SDK turns this class into a
-# JSON schema, Claude's reply is constrained to match it ("structured
-# output"), and the SDK checks the reply against it. So we get a real Python
-# object back, never free text we'd have to pick apart.
-#
-# Literal[...] means "exactly one of these values", so Claude can't invent a
-# new category like "Delivery stuff" that would break our reports.
+# 1. The shape of the answer: TicketLabels, imported from labels.py above.
+#    The SDK turns it into a JSON schema, Claude's reply is constrained to
+#    match it ("structured output"), and the SDK checks the reply against it.
 # ---------------------------------------------------------------------------
-Category = Literal[
-    "shipping", "billing", "subscription", "product_quality",
-    "account", "cancellation", "health_safety", "other",
-]
-
-
-class TicketLabels(BaseModel):
-    # extra="forbid": the answer may contain ONLY these fields.
-    model_config = ConfigDict(extra="forbid")
-
-    category: Category
-    sentiment: Literal["positive", "neutral", "negative", "angry"]
-    urgency: Literal["urgent", "normal", "low"]
-    reason: str = Field(description="One short sentence explaining the labels.")
 
 
 # ---------------------------------------------------------------------------
@@ -186,18 +174,34 @@ def save_labels(conn: sqlite3.Connection, result: ClassificationResult) -> None:
         )
 
 
+def run_rules(conn: sqlite3.Connection, tickets: list[tuple[str, str, str]]) -> None:
+    """Label tickets with the free keyword rules (see rules.py)."""
+    print(f"Labeling {len(tickets):,} tickets with keyword rules (free)...")
+    counts: dict[str, int] = {}
+    for ticket_id, subject, body in tickets:
+        labels = label_with_rules(subject, body)
+        save_labels(conn, ClassificationResult(
+            ticket_id=ticket_id, labels=labels, stop_reason=None,
+            input_tokens=0, output_tokens=0,
+        ))
+        counts[labels.category] = counts.get(labels.category, 0) + 1
+
+    # Show a quick summary, biggest category first.
+    for category, n in sorted(counts.items(), key=lambda item: -item[1]):
+        print(f"  {category:<16} {n:,}")
+    print("Cost: $0.00")
+
+
 def main() -> None:
     # argparse reads options from the command line, e.g. --limit 20.
-    parser = argparse.ArgumentParser(description="Label support tickets with Claude.")
+    parser = argparse.ArgumentParser(description="Label support tickets.")
+    parser.add_argument("--engine", choices=["rules", "claude"], default="rules",
+                        help="rules = free keyword matching (default); claude = AI (needs API credit).")
     parser.add_argument("--limit", type=int, default=20,
                         help="How many unlabeled tickets to classify (default: 20).")
     parser.add_argument("--workers", type=int, default=5,
-                        help="How many requests to send at the same time (default: 5).")
+                        help="Claude only: requests sent at the same time (default: 5).")
     args = parser.parse_args()
-
-    # The client finds your credentials automatically (from `ant auth login`
-    # or the ANTHROPIC_API_KEY environment variable). Never write a key in code.
-    client = anthropic.Anthropic()
 
     conn = connect()
     create_schema(conn)
@@ -205,11 +209,40 @@ def main() -> None:
     if not tickets:
         print("Every ticket is already labeled.")
         return
+
+    if args.engine == "rules":
+        run_rules(conn, tickets)
+        conn.close()
+        return
+
+    # The client finds your credentials automatically (from `ant auth login`
+    # or the ANTHROPIC_API_KEY environment variable). Never write a key in code.
+    client = anthropic.Anthropic()
     print(f"Classifying {len(tickets)} tickets with {MODEL}...")
+    try:
+        run_claude(conn, client, tickets, args.workers)
+    # Turn common API errors into one clear sentence instead of a long traceback.
+    except anthropic.BadRequestError as error:
+        if "credit balance" in str(error):
+            print("Error: your Anthropic credit balance is too low. Add credit at "
+                  "https://platform.claude.com/buy_credits or use --engine rules (free).")
+        else:
+            print(f"Error: the API rejected the request: {error.message}")
+    except anthropic.AuthenticationError:
+        print("Error: not signed in. Run `ant auth login` or set ANTHROPIC_API_KEY.")
+    except anthropic.APIConnectionError:
+        print("Error: could not reach the Anthropic API. Check your internet connection.")
+    finally:
+        conn.close()  # "finally" runs whether or not an error happened
+
+
+def run_claude(conn: sqlite3.Connection, client: anthropic.Anthropic,
+               tickets: list[tuple[str, str, str]], workers: int) -> None:
+    """Label tickets with Claude, several at a time, and report the cost."""
 
     # ThreadPoolExecutor runs several API calls at once. Each call mostly
     # waits on the network, so doing 5 at a time is about 5x faster.
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(classify_ticket, client, *ticket) for ticket in tickets]
 
         total_in = total_out = unlabeled = 0
@@ -226,8 +259,6 @@ def main() -> None:
             labels = result.labels
             print(f"  {result.ticket_id}: {labels.category:<16} {labels.sentiment:<8} "
                   f"{labels.urgency:<7} {labels.reason}")
-
-    conn.close()
 
     # Show what this run cost, and what labeling everything would cost.
     cost = total_in / 1e6 * PRICE_PER_MILLION_INPUT + total_out / 1e6 * PRICE_PER_MILLION_OUTPUT
