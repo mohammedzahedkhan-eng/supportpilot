@@ -116,7 +116,7 @@ def agent_workload(conn: sqlite3.Connection) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------------
 # Dana's #1 question: "What do customers complain about most?"
-# Uses the labels the AI added in Step 7 (supportpilot.classify).
+# Uses the labels added in Step 7 by supportpilot.classify (keyword rules or AI).
 # ---------------------------------------------------------------------------
 TOP_CATEGORIES_SQL = """
 SELECT
@@ -127,7 +127,7 @@ SELECT
     SUM(urgency = 'urgent')                            AS urgent,
     SUM(sentiment IN ('negative', 'angry'))            AS unhappy
 FROM tickets
-WHERE category IS NOT NULL          -- only tickets the AI has labeled
+WHERE category IS NOT NULL          -- only tickets that have labels
 GROUP BY category
 ORDER BY tickets DESC
 """
@@ -196,7 +196,7 @@ def main() -> None:
     categories = top_categories(conn)
     labeled = int(categories["tickets"].sum()) if not categories.empty else 0
     print()
-    print(f"## Top complaint categories ({labeled:,} AI-labeled tickets)")
+    print(f"## Top complaint categories ({labeled:,} labeled tickets)")
     if categories.empty:
         print("No labels yet. Run: uv run python -m supportpilot.classify --limit 20")
     else:
