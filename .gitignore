@@ -17,3 +17,6 @@ data/
 
 # macOS folder settings
 .DS_Store
+
+# Private notes (interview prep)
+notes/
