@@ -1,0 +1,128 @@
+# =============================================================================
+# CI = Continuous Integration (Step 13)
+#
+# What this file does:
+#   Every time you `git push` (or open a pull request), GitHub rents a fresh,
+#   empty Linux computer for a few minutes, downloads your code onto it, and
+#   runs the steps below. If any step fails, GitHub marks the commit with a
+#   red X and emails you. If everything passes you get a green check mark.
+#
+# Why we do it:
+#   "It works on my machine" is not proof. A brand-new computer with nothing
+#   installed is the strictest test there is: no .env file, no data/ folder,
+#   no leftovers. If the tests pass there, they pass anywhere.
+#
+# Where it lives:
+#   GitHub only looks for workflows in the folder .github/workflows/ and any
+#   .yml file in there is picked up automatically. The name of the file
+#   doesn't matter.
+#
+# Cost: free. Public repos get unlimited GitHub Actions minutes.
+# =============================================================================
+
+# The name shown in the "Actions" tab on GitHub.
+name: CI
+
+# WHEN to run. "on" lists the events that trigger this workflow.
+on:
+  push:                     # every git push ...
+    branches: [main]        # ... to the main branch
+  pull_request:             # every pull request (we'll use these later)
+  workflow_dispatch:        # adds a "Run workflow" button on GitHub so you
+                            # can start it by hand without pushing anything
+
+# If you push twice quickly, cancel the older run instead of running both.
+# Saves time; only the newest code matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege (same idea as the API key in Step 10): this workflow only
+# needs to READ the code, so we don't give it permission to change anything.
+permissions:
+  contents: read
+
+# A workflow is made of "jobs". Jobs run in parallel on separate computers.
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # Job 1: run the 33 tests from Step 10.
+  # ---------------------------------------------------------------------------
+  test:
+    name: Tests (pytest)
+    runs-on: ubuntu-latest    # the rented computer: a fresh Ubuntu Linux VM
+    timeout-minutes: 10       # safety net: kill it if something hangs
+
+    # "steps" run one after another, top to bottom, on that one computer.
+    steps:
+      # 1. Download your repository's code onto the VM.
+      #    "uses:" means "run a ready-made action someone else published".
+      #    actions/checkout is GitHub's official one. @v7 pins the version
+      #    so an update can't silently change how it behaves.
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # 2. Install uv (our package manager from Step 1). enable-cache keeps
+      #    downloaded packages between runs, so later runs are faster.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      # 3. Install Python 3.12 + every package, exactly as pinned in uv.lock.
+      #    --locked = fail if uv.lock is out of date with pyproject.toml.
+      #    (That catches "I ran uv add but forgot to commit uv.lock".)
+      - name: Install Python and dependencies
+        run: uv sync --locked
+
+      # 4. Run the tests. "run:" means "type this into the VM's terminal".
+      #    If any test fails, pytest exits with an error code, this step
+      #    turns red, and the whole workflow fails.
+      #    No API key or .env is needed: conftest.py uses a fake test key
+      #    and a temporary database (that's why we built it that way).
+      - name: Run tests
+        run: uv run pytest -v
+
+  # ---------------------------------------------------------------------------
+  # Job 2: make sure the Docker image still builds (Step 11).
+  # The Dockerfile also runs the whole data pipeline (generate -> clean ->
+  # load -> label), so a green build proves the pipeline still works too.
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # Build the image but don't upload it anywhere. If any line of the
+      # Dockerfile fails, this step fails.
+      - name: Build the image
+        run: docker build -t supportpilot:ci .
+
+      # Smoke test = "turn it on and see if smoke comes out". Start the
+      # API container with a throwaway key, then knock on its door.
+      - name: Smoke test the API container
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -e SUPPORTPILOT_API_KEY=ci-test-key supportpilot:ci
+          # Wait up to 30 seconds for the API to start answering.
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/ && break
+            sleep 1
+          done
+          echo
+          # Health check must answer 200 ...
+          curl -sf http://localhost:8000/
+          # ... /summary must REFUSE a request with no key (401) ...
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/summary)" = "401"
+          # ... and must ANSWER with the right key (200).
+          curl -sf -H "X-API-Key: ci-test-key" http://localhost:8000/summary
+          echo
+          echo "Smoke test passed."
+
+      # Show the container's logs if anything above failed, to help debug.
+      - name: Show API logs (only if something failed)
+        if: failure()
+        run: docker logs api
