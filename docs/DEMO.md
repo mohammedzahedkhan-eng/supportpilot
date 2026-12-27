@@ -43,7 +43,7 @@ Scroll to **Tickets per week**.
 
 ### 1:30 – 2:30 · How it works (one screen: the README diagram)
 
-> "Under the hood: the helpdesk export is messy (duplicates, three date
+> "Under the hood: the helpdesk export is messy (duplicates, four date
 > formats, email signatures), so a pandas pipeline cleans it and runs checks.
 > It loads into SQLite, and every ticket gets a category, sentiment and
 > urgency.

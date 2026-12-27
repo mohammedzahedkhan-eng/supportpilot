@@ -44,10 +44,10 @@ flowchart LR
 | Stage | File | What it does |
 |---|---|---|
 | Generate | `scripts/generate_data.py` | Creates a realistic, messy export: 8,970 rows with duplicates, mixed date formats, email signatures and blank subjects |
-| Clean | `src/supportpilot/cleaning.py` | Removes duplicates, parses dates, normalises status and agent names, runs data checks |
+| Clean | `src/supportpilot/cleaning.py` | Removes duplicates, parses 4 date formats, normalises status and emails, strips signatures, runs data checks |
 | Load | `src/supportpilot/db.py` | Upserts into SQLite, so re-running is safe |
 | Label | `src/supportpilot/rules.py`, `classify.py` | Category, sentiment and urgency for every ticket. Free keyword rules by default; optional Claude engine with personal data redacted first |
-| Report | `src/supportpilot/queries.py` | SQL reports (window functions): overdue, workload, repeat customers |
+| Report | `src/supportpilot/queries.py` | SQL reports: overdue, categories (window function), workload, repeat customers |
 | Serve | `src/supportpilot/api.py` | FastAPI: `/summary`, `/overdue`, `/urgent`, `/categories`, `/agents`, `/weekly-volume`, `/repeat-customers` |
 | Show | `src/supportpilot/dashboard.py` | Streamlit: key numbers, the urgent queue, trends, workload and the overdue list |
 
@@ -90,7 +90,7 @@ uv run pytest -v      # 33 passed, 1 expected failure (a known rule gap, kept vi
 |---|---|
 | **Rules engine first, LLM optional** | It costs $0 and is explainable: every label says which keyword matched. It's a baseline an LLM has to beat before it's worth paying for. |
 | **Redact personal data before any LLM call** | Tickets contain names, emails and partial card numbers. The client's legal sign-off was an open question. |
-| **SQLite, not a database server** | One file, no ops. Right-sized for about 2,000 tickets a month. Swapping to Postgres changes only the connection. |
+| **SQLite, not a database server** | One file, no ops. Right-sized for about 2,000 tickets a month. Moving to Postgres later means changing the connection and a few SQLite-only date functions, all kept in `db.py` and `queries.py`. |
 | **API between the data and the dashboard** | One secure door to the data. Other tools (a CEO email, a Slack bot) can reuse it. |
 | **API key in an env var; fail closed** | No key configured means 503, a wrong key means 401. The key is never in Git or the image; keys are compared in constant time. |
 | **Tests use a temporary database and a fake key** | They run anywhere, CI included, with no secrets and no real data. |
